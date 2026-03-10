@@ -1,13 +1,13 @@
-import { Welcome } from "../welcome/welcome";
+import { ChatPage } from "~/components/ChatPage";
 import type { Route } from "./+types/home";
 
-export function meta({}: Route.MetaArgs) {
+export function meta(_args: Route.MetaArgs) {
   return [
-    { title: "New React Router App" },
-    { name: "description", content: "Welcome to React Router!" },
+    { title: "Branch Chat" },
+    { name: "description", content: "AIとのブランチ会話アプリ" },
   ];
 }
 
 export default function Home() {
-  return <Welcome />;
+  return <ChatPage />;
 }

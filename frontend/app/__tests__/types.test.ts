@@ -1,17 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type {
-  AIServiceError,
-  AIServiceInterface,
-  AIStreamCallbacks,
-} from "~/types/ai";
+import type { AIServiceError } from "~/types/ai";
 import type {
   Branch,
   Conversation,
-  ConversationActions,
   ConversationState,
   Message,
 } from "~/types/conversation";
-import type { SettingsActions, SettingsState, Theme } from "~/types/settings";
+import type { SettingsState, Theme } from "~/types/settings";
 
 describe("Domain Model Types", () => {
   it("Message型が正しい構造を持つ", () => {

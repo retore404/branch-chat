@@ -16,5 +16,6 @@ export interface AIServiceInterface {
     apiKey: string,
     callbacks: AIStreamCallbacks,
     signal?: AbortSignal,
+    provider?: "anthropic" | "openai",
   ): Promise<void>;
 }

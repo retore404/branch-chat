@@ -334,7 +334,7 @@ describe("ConversationStore", () => {
     it("アクティブブランチの leafMessageId を更新する", async () => {
       const useStore = await createStore();
       const conversationId = useStore.getState().createConversation();
-      const branchId = useStore.getState().activeBranchId!;
+      const branchId = useStore.getState().activeBranchId as string;
 
       const msg = {
         id: "msg-1",
@@ -488,9 +488,7 @@ describe("ConversationStore", () => {
       useStore.getState().createConversation();
 
       // エラーにならず無視される
-      useStore
-        .getState()
-        .updateStreamingContent("nonexistent-msg", "chunk");
+      useStore.getState().updateStreamingContent("nonexistent-msg", "chunk");
       expect(useStore.getState().isStreaming).toBe(false);
     });
   });
@@ -518,7 +516,9 @@ describe("ConversationStore", () => {
       // ストリーミング中であることを確認
       expect(useStore.getState().isStreaming).toBe(true);
 
-      useStore.getState().finalizeMessage("finalize-msg-1", "完了したコンテンツ");
+      useStore
+        .getState()
+        .finalizeMessage("finalize-msg-1", "完了したコンテンツ");
 
       const state = useStore.getState();
       expect(state.messages["finalize-msg-1"].content).toBe(
@@ -598,6 +598,455 @@ describe("ConversationStore", () => {
         expect(dbConv).toBeDefined();
         expect(dbConv?.title).toBe("永続化テスト");
       });
+    });
+  });
+
+  describe("createBranch", () => {
+    it("指定メッセージを分岐点として新しいブランチを作成する", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+
+      // メッセージを2つ追加
+      const msg1 = {
+        id: "branch-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "最初のメッセージ",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+      const msg2 = {
+        id: "branch-msg-2",
+        conversationId,
+        parentId: "branch-msg-1",
+        role: "assistant" as const,
+        content: "応答",
+        createdAt: Date.now() + 1,
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+      useStore.getState().addMessage(msg2);
+
+      // msg1 から分岐
+      const newBranchId = useStore.getState().createBranch("branch-msg-1");
+
+      expect(newBranchId).toBeTruthy();
+
+      const state = useStore.getState();
+      const newBranch = state.branches[newBranchId];
+      expect(newBranch).toBeDefined();
+      expect(newBranch.conversationId).toBe(conversationId);
+      expect(newBranch.parentMessageId).toBe("branch-msg-1");
+      expect(newBranch.leafMessageId).toBe("branch-msg-1");
+    });
+
+    it("ソースメッセージの childBranchIds を更新する", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+
+      const msg1 = {
+        id: "child-branch-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "メッセージ",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+
+      const newBranchId = useStore
+        .getState()
+        .createBranch("child-branch-msg-1");
+
+      const state = useStore.getState();
+      expect(state.messages["child-branch-msg-1"].childBranchIds).toContain(
+        newBranchId,
+      );
+    });
+
+    it("新ブランチがアクティブブランチに設定される", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+
+      const msg1 = {
+        id: "active-branch-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "メッセージ",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+
+      const newBranchId = useStore
+        .getState()
+        .createBranch("active-branch-msg-1");
+
+      const state = useStore.getState();
+      expect(state.activeBranchId).toBe(newBranchId);
+    });
+
+    it("activePathIds が分岐点までのパスに更新される", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+
+      const msg1 = {
+        id: "path-branch-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "最初",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+      const msg2 = {
+        id: "path-branch-msg-2",
+        conversationId,
+        parentId: "path-branch-msg-1",
+        role: "assistant" as const,
+        content: "応答",
+        createdAt: Date.now() + 1,
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+      useStore.getState().addMessage(msg2);
+
+      // msg1 から分岐（msg1 がリーフになる）
+      useStore.getState().createBranch("path-branch-msg-1");
+
+      const state = useStore.getState();
+      expect(state.activePathIds).toEqual(["path-branch-msg-1"]);
+    });
+
+    it("DexieDB にブランチを永続化する", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+
+      const msg1 = {
+        id: "persist-branch-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "メッセージ",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+
+      const newBranchId = useStore
+        .getState()
+        .createBranch("persist-branch-msg-1");
+
+      await vi.waitFor(async () => {
+        const dbBranch = await db.branches.get(newBranchId);
+        expect(dbBranch).toBeDefined();
+        expect(dbBranch?.parentMessageId).toBe("persist-branch-msg-1");
+      });
+    });
+
+    it("ソースメッセージの childBranchIds を DexieDB に永続化する", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+
+      const msg1 = {
+        id: "persist-child-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "メッセージ",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+
+      const newBranchId = useStore
+        .getState()
+        .createBranch("persist-child-msg-1");
+
+      await vi.waitFor(async () => {
+        const dbMsg = await db.messages.get("persist-child-msg-1");
+        expect(dbMsg).toBeDefined();
+        expect(dbMsg?.childBranchIds).toContain(newBranchId);
+      });
+    });
+
+    it("1つのメッセージから複数のブランチを作成できる", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+
+      const msg1 = {
+        id: "multi-branch-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "メッセージ",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+
+      const branch1 = useStore.getState().createBranch("multi-branch-msg-1");
+      const branch2 = useStore.getState().createBranch("multi-branch-msg-1");
+
+      expect(branch1).not.toBe(branch2);
+
+      const state = useStore.getState();
+      expect(state.messages["multi-branch-msg-1"].childBranchIds).toContain(
+        branch1,
+      );
+      expect(state.messages["multi-branch-msg-1"].childBranchIds).toContain(
+        branch2,
+      );
+      expect(state.messages["multi-branch-msg-1"].childBranchIds).toHaveLength(
+        2,
+      );
+    });
+  });
+
+  describe("selectBranch", () => {
+    it("指定ブランチをアクティブにする", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+      const rootBranchId = useStore.getState().activeBranchId as string;
+
+      const msg1 = {
+        id: "select-branch-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "メッセージ",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+
+      const newBranchId = useStore
+        .getState()
+        .createBranch("select-branch-msg-1");
+
+      // ルートブランチに戻す
+      useStore.getState().selectBranch(rootBranchId);
+      expect(useStore.getState().activeBranchId).toBe(rootBranchId);
+
+      // 新ブランチに切り替え
+      useStore.getState().selectBranch(newBranchId);
+      expect(useStore.getState().activeBranchId).toBe(newBranchId);
+    });
+
+    it("ルートからリーフまでの activePathIds を再計算する", async () => {
+      const useStore = await createStore();
+      const conversationId = useStore.getState().createConversation();
+      const rootBranchId = useStore.getState().activeBranchId as string;
+
+      // ルートブランチにメッセージ追加
+      const msg1 = {
+        id: "recalc-msg-1",
+        conversationId,
+        parentId: null as string | null,
+        role: "user" as const,
+        content: "最初",
+        createdAt: Date.now(),
+        childBranchIds: [] as string[],
+      };
+      const msg2 = {
+        id: "recalc-msg-2",
+        conversationId,
+        parentId: "recalc-msg-1",
+        role: "assistant" as const,
+        content: "応答",
+        createdAt: Date.now() + 1,
+        childBranchIds: [] as string[],
+      };
+
+      useStore.getState().addMessage(msg1);
+      useStore.getState().addMessage(msg2);
+
+      // msg1 から分岐
+      useStore.getState().createBranch("recalc-msg-1");
+
+      // 新ブランチにメッセージ追加
+      const msg3 = {
+        id: "recalc-msg-3",
+        conversationId,
+        parentId: "recalc-msg-1",
+        role: "user" as const,
+        content: "新ブランチのメッセージ",
+        createdAt: Date.now() + 2,
+        childBranchIds: [] as string[],
+      };
+      useStore.getState().addMessage(msg3);
+
+      // 新ブランチのパスを確認
+      expect(useStore.getState().activePathIds).toEqual([
+        "recalc-msg-1",
+        "recalc-msg-3",
+      ]);
+
+      // ルートブランチに戻す
+      useStore.getState().selectBranch(rootBranchId);
+
+      expect(useStore.getState().activePathIds).toEqual([
+        "recalc-msg-1",
+        "recalc-msg-2",
+      ]);
+    });
+
+    it("存在しないブランチ ID の場合は何もしない", async () => {
+      const useStore = await createStore();
+      useStore.getState().createConversation();
+      const beforeState = useStore.getState().activeBranchId;
+
+      useStore.getState().selectBranch("nonexistent-branch");
+
+      expect(useStore.getState().activeBranchId).toBe(beforeState);
+    });
+  });
+
+  describe("loadFromDB", () => {
+    it("DexieDB から全会話を読み込む", async () => {
+      const useStore = await createStore();
+
+      // DB に直接会話を追加
+      const now = Date.now();
+      await db.conversations.bulkPut([
+        {
+          id: "load-conv-1",
+          title: "会話1",
+          rootBranchId: "load-branch-1",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "load-conv-2",
+          title: "会話2",
+          rootBranchId: "load-branch-2",
+          createdAt: now + 1,
+          updatedAt: now + 1,
+        },
+      ]);
+      await db.branches.bulkPut([
+        {
+          id: "load-branch-1",
+          conversationId: "load-conv-1",
+          parentMessageId: "",
+          leafMessageId: "",
+          createdAt: now,
+        },
+        {
+          id: "load-branch-2",
+          conversationId: "load-conv-2",
+          parentMessageId: "",
+          leafMessageId: "",
+          createdAt: now + 1,
+        },
+      ]);
+
+      await useStore.getState().loadFromDB();
+
+      const state = useStore.getState();
+      expect(state.conversations["load-conv-1"]).toBeDefined();
+      expect(state.conversations["load-conv-2"]).toBeDefined();
+    });
+
+    it("最新の会話（updatedAt 降順）を選択状態にする", async () => {
+      const useStore = await createStore();
+
+      const now = Date.now();
+      await db.conversations.bulkPut([
+        {
+          id: "latest-conv-1",
+          title: "古い会話",
+          rootBranchId: "latest-branch-1",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "latest-conv-2",
+          title: "新しい会話",
+          rootBranchId: "latest-branch-2",
+          createdAt: now + 1,
+          updatedAt: now + 100,
+        },
+      ]);
+      await db.branches.bulkPut([
+        {
+          id: "latest-branch-1",
+          conversationId: "latest-conv-1",
+          parentMessageId: "",
+          leafMessageId: "",
+          createdAt: now,
+        },
+        {
+          id: "latest-branch-2",
+          conversationId: "latest-conv-2",
+          parentMessageId: "",
+          leafMessageId: "",
+          createdAt: now + 1,
+        },
+      ]);
+
+      await useStore.getState().loadFromDB();
+
+      const state = useStore.getState();
+      expect(state.activeConversationId).toBe("latest-conv-2");
+      expect(state.activeBranchId).toBe("latest-branch-2");
+    });
+
+    it("会話が存在しない場合はアクティブ状態がnullのまま", async () => {
+      const useStore = await createStore();
+
+      await useStore.getState().loadFromDB();
+
+      const state = useStore.getState();
+      expect(state.activeConversationId).toBeNull();
+      expect(state.activeBranchId).toBeNull();
+    });
+
+    it("メッセージとブランチも読み込む", async () => {
+      const useStore = await createStore();
+
+      const now = Date.now();
+      await db.conversations.put({
+        id: "load-data-conv",
+        title: "データ会話",
+        rootBranchId: "load-data-branch",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await db.branches.put({
+        id: "load-data-branch",
+        conversationId: "load-data-conv",
+        parentMessageId: "",
+        leafMessageId: "load-data-msg-1",
+        createdAt: now,
+      });
+      await db.messages.put({
+        id: "load-data-msg-1",
+        conversationId: "load-data-conv",
+        parentId: null,
+        role: "user",
+        content: "読み込みテスト",
+        createdAt: now,
+        childBranchIds: [],
+      });
+
+      await useStore.getState().loadFromDB();
+
+      const state = useStore.getState();
+      expect(state.messages["load-data-msg-1"]).toBeDefined();
+      expect(state.branches["load-data-branch"]).toBeDefined();
+      expect(state.activePathIds).toEqual(["load-data-msg-1"]);
     });
   });
 });

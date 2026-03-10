@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
-import { describe, it, expect, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "~/lib/db";
-import type { Conversation, Message, Branch } from "~/types/conversation";
+import type { Branch, Conversation, Message } from "~/types/conversation";
 
 describe("DexieDB", () => {
   beforeEach(async () => {

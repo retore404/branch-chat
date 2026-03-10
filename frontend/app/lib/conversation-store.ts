@@ -257,13 +257,58 @@ export const useConversationStore = create<ConversationStore>()(
       }
     },
 
-    createBranch(_parentMessageId: string): string {
-      // Task 3.3 で実装
-      return "";
+    createBranch(parentMessageId: string): string {
+      const state = get();
+      const parentMessage = state.messages[parentMessageId];
+      if (!parentMessage) return "";
+
+      const branchId = generateId();
+      const now = Date.now();
+
+      const newBranch: Branch = {
+        id: branchId,
+        conversationId: parentMessage.conversationId,
+        parentMessageId,
+        leafMessageId: parentMessageId,
+        createdAt: now,
+      };
+
+      // activePathIds を分岐点までのパスに更新
+      const activePathIds = computeActivePath(state.messages, parentMessageId);
+
+      set((draft) => {
+        draft.branches[branchId] = newBranch;
+        draft.messages[parentMessageId].childBranchIds.push(branchId);
+        draft.activeBranchId = branchId;
+        draft.activePathIds = activePathIds;
+      });
+
+      // DexieDB に永続化
+      db.branches.put({ ...newBranch }).catch(console.error);
+
+      // ソースメッセージの childBranchIds も永続化
+      const updatedMessage = get().messages[parentMessageId];
+      if (updatedMessage) {
+        db.messages.put({ ...updatedMessage }).catch(console.error);
+      }
+
+      return branchId;
     },
 
-    selectBranch(_branchId: string) {
-      // Task 3.3 で実装
+    selectBranch(branchId: string) {
+      const state = get();
+      const branch = state.branches[branchId];
+      if (!branch) return;
+
+      const activePathIds = computeActivePath(
+        state.messages,
+        branch.leafMessageId,
+      );
+
+      set((draft) => {
+        draft.activeBranchId = branchId;
+        draft.activePathIds = activePathIds;
+      });
     },
 
     setError(error: string | null) {
@@ -273,7 +318,44 @@ export const useConversationStore = create<ConversationStore>()(
     },
 
     async loadFromDB() {
-      // Task 3.3 で実装
+      const conversations = await db.conversations
+        .orderBy("updatedAt")
+        .reverse()
+        .toArray();
+
+      if (conversations.length === 0) return;
+
+      const conversationsMap: Record<string, (typeof conversations)[0]> = {};
+      for (const conv of conversations) {
+        conversationsMap[conv.id] = conv;
+      }
+
+      const allMessages = await db.messages.toArray();
+      const messagesMap: Record<string, Message> = {};
+      for (const msg of allMessages) {
+        messagesMap[msg.id] = msg;
+      }
+
+      const allBranches = await db.branches.toArray();
+      const branchesMap: Record<string, Branch> = {};
+      for (const br of allBranches) {
+        branchesMap[br.id] = br;
+      }
+
+      // 最新の会話を選択
+      const latestConversation = conversations[0];
+      const rootBranch = branchesMap[latestConversation.rootBranchId];
+      const leafMessageId = rootBranch?.leafMessageId || "";
+      const activePathIds = computeActivePath(messagesMap, leafMessageId);
+
+      set((draft) => {
+        draft.conversations = conversationsMap;
+        draft.messages = messagesMap;
+        draft.branches = branchesMap;
+        draft.activeConversationId = latestConversation.id;
+        draft.activeBranchId = latestConversation.rootBranchId;
+        draft.activePathIds = activePathIds;
+      });
     },
   })),
 );

@@ -1,5 +1,5 @@
 import Dexie from "dexie";
-import type { Conversation, Message, Branch } from "~/types/conversation";
+import type { Branch, Conversation, Message } from "~/types/conversation";
 
 class BranchChatDB extends Dexie {
   conversations!: Dexie.Table<Conversation, string>;
